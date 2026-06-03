@@ -145,7 +145,7 @@ class TestMergeCsvs:
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python -m pytest tests/test_csv2lua.py -v`
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python3 -m pytest tests/test_csv2lua.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'tools.csv2lua'`
 
 - [ ] **Step 3: Write csv2lua.py implementation**
@@ -154,7 +154,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'tools.csv2lua'`
 #!/usr/bin/env python3
 """csv2lua.py — Convert PoeCharm2 translation CSVs to PoB Lua dictionaries.
 
-Usage: python tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
+Usage: python3 tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
 NOTE: {0}/{}/{:+d} placeholders are preserved verbatim (B-class templates).
 """
 import csv, os, sys
@@ -239,7 +239,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python -m pytest tests/test_csv2lua.py -v`
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python3 -m pytest tests/test_csv2lua.py -v`
 Expected: All tests PASS (including `test_preserves_placeholders`)
 
 - [ ] **Step 5: Commit**
@@ -259,14 +259,14 @@ git commit -m "feat: add csv2lua.py translation converter (preserves {0} templat
 
 - [ ] **Step 1: Run csv2lua.py against PoeCharm2 data**
 
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python tools/csv2lua.py /Users/hesheng/Development/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python3 tools/csv2lua.py /Users/hesheng/Development/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
 Expected: per-file counts, ~65,600 total.
 
 - [ ] **Step 2: Verify a generated file is valid Lua and keeps placeholders**
 
 Run:
 ```bash
-cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python - <<'PY'
+cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python3 - <<'PY'
 from pathlib import Path
 stats = Path("src/zhCN/stats.lua").read_text(encoding="utf-8")
 gems = Path("src/zhCN/gems.lua").read_text(encoding="utf-8")
@@ -378,7 +378,7 @@ if __name__ == "__main__":
     sys.exit(0 if all(ok) else 1)
 ```
 
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python tools/check_coverage.py src/zhCN`
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python3 tools/check_coverage.py src/zhCN`
 Expected: all four lines meet their thresholds. If B-class fails, stop after committing the coverage script and add a follow-up Task 2A to normalize PoE1/PoE2 placeholder/key differences before touching Lua UI files.
 
 - [ ] **Step 4: Commit**
@@ -1009,14 +1009,14 @@ git commit -m "feat: Ctrl+L language toggle with redraw"
 3. `FZ_ZY.ttf` → PoB `runtime/SimpleGraphic/Fonts/`
 4. `src/zhCN/` → PoB `src/zhCN/`
 5. `src/Modules/Translate.lua` → PoB `src/Modules/`
-6. 运行 `python tools/install.py`（自动应用源码补丁）或按补丁说明手动修改
+6. 运行 `python3 tools/install.py`（自动应用源码补丁）或按补丁说明手动修改
 
 ## 使用
 - 启动后自动中文；`Ctrl+L` 切换中英文
 
 ## 更新翻译
-`python tools/csv2lua.py /path/to/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
-`python tools/check_coverage.py src/zhCN`   # 验证命中率
+`python3 tools/csv2lua.py /path/to/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
+`python3 tools/check_coverage.py src/zhCN`   # 验证命中率
 
 ## 字体依赖
 中文需 PoeCharm2 的 `SimpleGraphicExtend.dll`（为 SimpleGraphic 加 Unicode 支持）。

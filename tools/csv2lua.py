@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """csv2lua.py — Convert PoeCharm2 translation CSVs to PoB Lua dictionaries.
 
-Usage: python tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
+Usage: python3 tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
 NOTE: {0}/{}/{:+d} placeholders are preserved verbatim (B-class templates).
 """
 import csv
