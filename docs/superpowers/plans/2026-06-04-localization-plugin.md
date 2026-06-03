@@ -1,12 +1,31 @@
-# PoB Chinese Localization Plugin — Implementation Plan
+# PoB Chinese Localization Plugin Implementation Plan (v3)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build a Chinese localization plugin for PathOfBuilding-PoE2 that injects translated names into data objects and modifies UI rendering to display them.
+> **v3 revision:** Fixed two execution blockers from v2: `Translate:Init()` now runs inside `main:Init()` after `main:DetectUnicodeSupport()` instead of at `Main.lua` top level, and dictionaries are generated under `src/zhCN/` so `LoadModule("zhCN/...")` resolves in PoB's `src` runtime context.
 
-**Architecture:** Dual-field injection — add `cnName`/`cnLabel` fields to PoB's data objects, then modify ~11 UI rendering files to prefer the Chinese field when `Translate.enabled` is true. A Python tool (`csv2lua.py`) converts PoeCharm2's CSV translations into Lua dictionaries loaded at startup.
+> **v2 revision:** Rewritten after verifying every assumption against the real codebase. The core change: stat/mod/skill/monster descriptions are translated at the **template layer** (`StatDescriber.lua`, Task 5) instead of by full-string dictionary lookup (which would 100% miss every value-bearing line). See the design spec's "v1 → v2" appendix. All file/line references below are verified against the current tree.
+
+**Goal:** Build a Chinese localization plugin for PathOfBuilding-PoE2 using a three-layer translation architecture: (A) inject `cnName`/`cnLabel`/`cnDn` into data objects for fixed names, (B) patch `StatDescriber` to swap English stat templates for Chinese ones before value substitution, (C) full-string lookup for fixed-value passive-tree descriptions.
+
+**Architecture:** `src/Modules/Translate.lua` loads six generated dictionaries from `src/zhCN/`, injects display-only `cn*` fields after `main:DetectUnicodeSupport()`, and exposes `T`/`Name`/`NodeName`/`Label`/`TranslateTemplate` helpers. Dynamic stat text is translated once at the `StatDescriber` template layer; UI files only opt into translated display strings and never mutate English logic keys.
 
 **Tech Stack:** Lua (LuaJIT runtime), Python 3 (build tool), CSV → Lua data pipeline
+
+---
+
+## Architecture facts (verified — do not re-derive)
+
+| # | Fact | Evidence |
+|---|------|----------|
+| F1 | Descriptions are formatted via `desc.text:gsub("{(%d)}", …)` (template + value fill) | `src/Modules/StatDescriber.lua:277` |
+| F2 | PoB modules expose themselves as **globals**; `LoadModule(...)` return is usually ignored | `src/Modules/Main.lua:20`, `main = new(...)` `:50` |
+| F3 | `displayStats` is a **local**, returned as `build.displayStats` | `BuildDisplayStats.lua:10,263`; `Build.lua:310` |
+| F4 | Tree renders `node.dn`; `node.dn` is ALSO used in logic (`dn=="Intelligence"`) | `PassiveTreeView.lua:1554`, `:558` |
+| F5 | `node.sd = node.stats` — pre-formatted fixed-value strings | `PassiveTree.lua:196` |
+| F6 | Gem dropdown `gemData` is a direct ref into `build.data.gems` | `GemSelectControl.lua:100,106` |
+| F7 | PoB already detects Unicode → `main.unicode` | `Main.lua:287` |
+| F8 | `Launch.lua` loads `Modules/Main` from the `src` runtime context | `Launch.lua:71`, `HeadlessWrapper.lua:124-132` |
 
 ---
 
@@ -14,72 +33,66 @@
 
 | Action | Path | Responsibility |
 |--------|------|----------------|
-| Create | `tools/csv2lua.py` | Convert CSV translations → Lua dictionaries |
+| Create | `tools/csv2lua.py` | Convert CSV translations → Lua dictionaries (preserve `{0}` placeholders) |
+| Create | `tools/check_coverage.py` | Measure A/B/C match rates against real PoE2 data |
 | Create | `tests/test_csv2lua.py` | Unit tests for csv2lua |
-| Create | `zhCN/gems.lua` | Gem skill translations (~1,700 entries) |
-| Create | `zhCN/items.lua` | Item base + unique translations (~5,500 entries) |
-| Create | `zhCN/stats.lua` | Stat description translations (~43,600 entries) |
-| Create | `zhCN/tree.lua` | Passive tree node translations (~11,000 entries) |
-| Create | `zhCN/ui.lua` | UI string translations (~2,000 entries) |
-| Create | `zhCN/config.lua` | Config option translations (~1,800 entries) |
-| Create | `src/Modules/Translate.lua` | Core translation module |
-| Modify | `src/Modules/Main.lua:17-19` | Load Translate module after Data |
-| Modify | `src/Classes/GemSelectControl.lua:448` | Display gem cnName in dropdown |
-| Modify | `src/Classes/GemSelectControl.lua:625,636,654,664` | Set text to cnName on select |
-| Modify | `src/Classes/GemSelectControl.lua:344-345` | Sort by cnName when enabled |
-| Modify | `src/Modules/BuildDisplayStats.lua:10-263` | Add cnLabel to all stat entries |
-| Modify | `src/Classes/CalcSectionControl.lua:236` | Use cnLabel for section headers |
-| Modify | `src/Classes/PassiveTreeView.lua` | Display node cnName + cnSd in tooltips |
-| Modify | `src/Classes/Tooltip.lua:111-134` | Translate tooltip text lines |
-| Modify | `src/Modules/Build.lua:150,1779-1864` | Sidebar stat labels |
-| Modify | `src/Classes/ConfigTab.lua` | Config option labels |
-| Modify | `src/Classes/SkillsTab.lua` | Skill slot display names |
-| Modify | `src/Classes/ItemsTab.lua` | Item name display |
+| Create | `src/zhCN/{gems,items,stats,tree,ui,config}.lua` | Translation dictionaries resolved by `LoadModule("zhCN/...")` |
+| Create | `src/Modules/Translate.lua` | Core translation module (global) |
+| Modify | `src/Modules/Main.lua:20,53-54` | `Translate = LoadModule(...)` + `Translate:Init()` inside `main:Init()` |
+| Modify | `src/Modules/StatDescriber.lua:277` | **B-class core**: swap to Chinese template before fill |
+| Modify | `src/Classes/GemSelectControl.lua:344,448,625,636,654,664` | Gem cnName in dropdown/select/sort |
+| Modify | `src/Modules/Build.lua:310` | Inject `cnLabel` into `build.displayStats` |
+| Modify | `src/Classes/CalcSectionControl.lua:246,248` | Section header via `Translate:Label` (label is also a logic key at :22) |
+| Modify | `src/Modules/Build.lua:1779-1864` | Hardcoded sidebar labels via `Translate:T` |
+| Modify | `src/Classes/PassiveTreeView.lua:1554,1556` | Node name via `NodeName`; `node.cnSd` for stats |
+| Modify | `src/Modules/Main.lua:315` (`main:LoadTree`) | Inject tree nodes after load |
+| Modify | `src/Classes/Tooltip.lua:119` | Per-line fallback translation |
+| Modify | `src/Classes/ItemListControl.lua:128`, `ItemDBControl.lua:318` | Unique/relic item names in list rows (rarity-gated) |
+| Modify | `src/Classes/ConfigTab.lua:160,544` | Config option labels via `Translate:T` |
 
 ---
 
 ## Task 1: Build csv2lua.py conversion tool
 
-**Files:**
-- Create: `tools/csv2lua.py`
-- Create: `tests/test_csv2lua.py`
+**Files:** Create `tools/csv2lua.py`, `tests/test_csv2lua.py`
 
-This is the data pipeline — it must work correctly before anything else.
+This is the data pipeline — it must work before anything else. **Critical:** `{0}`/`{}`/`{:+d}` placeholders in B-class templates must pass through unchanged.
 
 - [ ] **Step 1: Write the test file**
 
 ```python
 # tests/test_csv2lua.py
-import os
-import tempfile
 import pytest
 from tools.csv2lua import csv_to_dict, lua_str, write_lua, merge_csvs
 
 
 class TestCsvToDict:
     def test_basic_translation(self, tmp_path):
-        csv_file = tmp_path / "test.csv"
-        csv_file.write_text('"English Text","中文文本"\n', encoding="utf-8")
-        result = csv_to_dict(str(csv_file))
-        assert result == {"English Text": "中文文本"}
+        f = tmp_path / "test.csv"
+        f.write_text('"English Text","中文文本"\n', encoding="utf-8")
+        assert csv_to_dict(str(f)) == {"English Text": "中文文本"}
 
     def test_skips_empty_translation(self, tmp_path):
-        csv_file = tmp_path / "test.csv"
-        csv_file.write_text('"English Text",""\n"Another One","另一个"\n', encoding="utf-8")
-        result = csv_to_dict(str(csv_file))
-        assert result == {"Another One": "另一个"}
+        f = tmp_path / "test.csv"
+        f.write_text('"English Text",""\n"Another One","另一个"\n', encoding="utf-8")
+        assert csv_to_dict(str(f)) == {"Another One": "另一个"}
 
     def test_skips_empty_key(self, tmp_path):
-        csv_file = tmp_path / "test.csv"
-        csv_file.write_text('"","中文"\n"Valid","有效"\n', encoding="utf-8")
-        result = csv_to_dict(str(csv_file))
-        assert result == {"Valid": "有效"}
+        f = tmp_path / "test.csv"
+        f.write_text('"","中文"\n"Valid","有效"\n', encoding="utf-8")
+        assert csv_to_dict(str(f)) == {"Valid": "有效"}
+
+    def test_preserves_placeholders(self, tmp_path):
+        # B-class templates MUST keep {0} intact on both sides
+        f = tmp_path / "test.csv"
+        f.write_text('"{0}% increased Fire Damage","火焰伤害提高 {0}%"\n', encoding="utf-8")
+        result = csv_to_dict(str(f))
+        assert result["{0}% increased Fire Damage"] == "火焰伤害提高 {0}%"
 
     def test_handles_quotes_in_values(self, tmp_path):
-        csv_file = tmp_path / "test.csv"
-        csv_file.write_text('"He said ""hello""","他说""你好"""\n', encoding="utf-8")
-        result = csv_to_dict(str(csv_file))
-        assert "hello" in list(result.keys())[0]
+        f = tmp_path / "test.csv"
+        f.write_text('"He said ""hello""","他说""你好"""\n', encoding="utf-8")
+        assert "hello" in list(csv_to_dict(str(f)).keys())[0]
 
 
 class TestLuaStr:
@@ -92,51 +105,42 @@ class TestLuaStr:
     def test_escapes_quotes(self):
         assert lua_str('say "hi"') == '"say \\"hi\\""'
 
-    def test_escapes_newline(self):
-        assert lua_str("line1\nline2") == '"line1\\nline2"'
+    def test_preserves_braces(self):
+        # placeholders are NOT escaped
+        assert lua_str("{0}% up") == '"{0}% up"'
 
 
 class TestWriteLua:
     def test_produces_valid_lua(self, tmp_path):
-        lua_file = tmp_path / "test.lua"
-        merged = {"Average Hit": "平均击中", "Life": "生命"}
-        write_lua(str(lua_file), merged, ["test.csv"])
-        content = lua_file.read_text(encoding="utf-8")
-        assert content.startswith("-- auto-generated")
-        assert '["Average Hit"]' in content
-        assert "平均击中" in content
-        assert '["Life"]' in content
-        assert "生命" in content
-        assert content.strip().endswith("}")
+        f = tmp_path / "test.lua"
+        write_lua(str(f), {"Average Hit": "平均击中", "Life": "生命"}, ["test.csv"])
+        c = f.read_text(encoding="utf-8")
+        assert c.startswith("-- auto-generated")
+        assert '["Average Hit"]' in c and "平均击中" in c
+        assert c.strip().endswith("}")
 
     def test_sorted_keys(self, tmp_path):
-        lua_file = tmp_path / "test.lua"
-        merged = {"Zebra": "斑马", "Apple": "苹果"}
-        write_lua(str(lua_file), merged, ["test.csv"])
-        content = lua_file.read_text(encoding="utf-8")
-        apple_pos = content.index("Apple")
-        zebra_pos = content.index("Zebra")
-        assert apple_pos < zebra_pos
+        f = tmp_path / "test.lua"
+        write_lua(str(f), {"Zebra": "斑马", "Apple": "苹果"}, ["test.csv"])
+        c = f.read_text(encoding="utf-8")
+        assert c.index("Apple") < c.index("Zebra")
 
 
 class TestMergeCsvs:
     def test_merges_multiple_files(self, tmp_path):
         (tmp_path / "a.csv").write_text('"Key1","值1"\n', encoding="utf-8")
         (tmp_path / "b.csv").write_text('"Key2","值2"\n', encoding="utf-8")
-        result = merge_csvs(str(tmp_path), ["a.csv", "b.csv"])
-        assert result["Key1"] == "值1"
-        assert result["Key2"] == "值2"
+        r = merge_csvs(str(tmp_path), ["a.csv", "b.csv"])
+        assert r["Key1"] == "值1" and r["Key2"] == "值2"
 
     def test_later_file_overwrites(self, tmp_path):
         (tmp_path / "a.csv").write_text('"Key1","旧值"\n', encoding="utf-8")
         (tmp_path / "b.csv").write_text('"Key1","新值"\n', encoding="utf-8")
-        result = merge_csvs(str(tmp_path), ["a.csv", "b.csv"])
-        assert result["Key1"] == "新值"
+        assert merge_csvs(str(tmp_path), ["a.csv", "b.csv"])["Key1"] == "新值"
 
     def test_skips_missing_file(self, tmp_path):
         (tmp_path / "a.csv").write_text('"Key1","值1"\n', encoding="utf-8")
-        result = merge_csvs(str(tmp_path), ["a.csv", "nonexistent.csv"])
-        assert result["Key1"] == "值1"
+        assert merge_csvs(str(tmp_path), ["a.csv", "missing.csv"])["Key1"] == "值1"
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -150,115 +154,61 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'tools.csv2lua'`
 #!/usr/bin/env python3
 """csv2lua.py — Convert PoeCharm2 translation CSVs to PoB Lua dictionaries.
 
-Usage:
-    python tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
-
-    CSV_DIR:    Path to PoeCharm2/Data/Translate/zh-rCN/ (default: ../PoeCharm2/Data/Translate/zh-rCN)
-    OUTPUT_DIR: Where to write .lua files (default: zhCN)
+Usage: python tools/csv2lua.py [CSV_DIR] [OUTPUT_DIR]
+NOTE: {0}/{}/{:+d} placeholders are preserved verbatim (B-class templates).
 """
+import csv, os, sys
 
-import csv
-import os
-import sys
-
-# Mapping: output lua file name → list of source CSV files
 MAPPINGS = {
-    "gems": [
-        "Gems_data.csv",
-        "Gems_data.txt.csv",
-        "Gems_tag.csv",
-    ],
+    "gems": ["Gems_data.csv", "Gems_data.txt.csv", "Gems_tag.csv"],
     "items": [
-        "Items_Accessories.txt.csv",
-        "Items_Armour.txt.csv",
-        "Items_Flasks.txt.csv",
-        "Items_Gems.csv",
-        "Items_Gems.txt.csv",
-        "Items_Jewels.txt.csv",
-        "Items_Minions.csv",
-        "Items_Oils.csv",
-        "Items_Weapons.txt.csv",
-        "Uniques.txt.csv",
+        "Items_Accessories.txt.csv", "Items_Armour.txt.csv", "Items_Flasks.txt.csv",
+        "Items_Gems.csv", "Items_Gems.txt.csv", "Items_Jewels.txt.csv",
+        "Items_Minions.csv", "Items_Oils.csv", "Items_Weapons.txt.csv", "Uniques.txt.csv",
     ],
-    "stats": [
-        "statDescriptions.csv",
-        "stats_words_prefix.csv",
-        "stats_words_suffix.csv",
-    ],
-    "tree": [
-        "tree_sd.csv",
-        "tree_dn.csv",
-        "tree_rt.csv",
-        "passiveTree.csv",
-    ],
+    "stats": ["statDescriptions.csv", "stats_words_prefix.csv", "stats_words_suffix.csv"],
+    "tree": ["tree_dn.csv", "tree_sd.csv", "tree_rt.csv", "passiveTree.csv"],
     "ui": [
-        "GUI.csv",
-        "Main.csv",
-        "CalcSections.csv",
-        "BuildDisplayStats.csv",
-        "Help.csv",
-        "NotesTab.csv",
-        "PartyTab.csv",
-        "SkillsTab.csv",
-        "ItemsTab.csv",
-        "CalcsTab.csv",
-        "CompareTab.csv",
-        "ConfigTab.csv",
-        "ImportTab.csv",
-        "TreeTab.csv",
+        "GUI.csv", "Main.csv", "CalcSections.csv", "BuildDisplayStats.csv", "Help.csv",
+        "NotesTab.csv", "PartyTab.csv", "SkillsTab.csv", "ItemsTab.csv", "CalcsTab.csv",
+        "CompareTab.csv", "ConfigTab.csv", "ImportTab.csv", "TreeTab.csv",
     ],
     "config": [
-        "ConfigOptions.csv",
-        "Data.csv",
-        "CalcSetup.csv",
-        "CalcBreakdown.csv",
-        "CalcDefence.csv",
-        "CalcOffence.csv",
-        "BuildDisplayStats.csv",
-        "BuildListControl.csv",
-        "CalcSections.csv",
+        "ConfigOptions.csv", "Data.csv", "CalcSetup.csv", "CalcBreakdown.csv",
+        "CalcDefence.csv", "CalcOffence.csv", "BuildDisplayStats.csv",
+        "BuildListControl.csv", "CalcSections.csv",
     ],
 }
 
 
 def lua_str(s: str) -> str:
-    """Escape a string for safe embedding in a Lua double-quoted string."""
+    """Escape for a Lua double-quoted string. Braces are left untouched."""
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
 def csv_to_dict(csv_path: str) -> dict:
-    """Read a CSV file and return {english: chinese} dict.
-
-    Skips rows where key or value is empty.
-    """
+    """Read a CSV into {english: chinese}, skipping rows with empty key/value."""
     result = {}
     with open(csv_path, "r", encoding="utf-8") as f:
-        reader = csv.reader(f)
-        for row in reader:
+        for row in csv.reader(f):
             if len(row) >= 2:
-                key = row[0].strip()
-                val = row[1].strip()
+                key, val = row[0].strip(), row[1].strip()
                 if key and val:
                     result[key] = val
     return result
 
 
 def merge_csvs(csv_dir: str, csv_files: list) -> dict:
-    """Merge multiple CSV files into a single dict.
-
-    Later files overwrite earlier ones for duplicate keys.
-    Missing files are silently skipped.
-    """
+    """Merge CSVs into one dict; later files win; missing files skipped."""
     merged = {}
-    for csv_file in csv_files:
-        csv_path = os.path.join(csv_dir, csv_file)
-        if os.path.exists(csv_path):
-            merged.update(csv_to_dict(csv_path))
+    for name in csv_files:
+        path = os.path.join(csv_dir, name)
+        if os.path.exists(path):
+            merged.update(csv_to_dict(path))
     return merged
 
 
 def write_lua(lua_path: str, merged: dict, sources: list):
-    """Write a Lua dictionary file with sorted keys."""
     with open(lua_path, "w", encoding="utf-8") as out:
         out.write("-- auto-generated by csv2lua.py\n")
         out.write(f"-- sources: {', '.join(sources)}\n")
@@ -272,195 +222,277 @@ def write_lua(lua_path: str, merged: dict, sources: list):
 def main(csv_dir: str, output_dir: str):
     os.makedirs(output_dir, exist_ok=True)
     total = 0
-    for name, csv_files in MAPPINGS.items():
-        merged = merge_csvs(csv_dir, csv_files)
-        existing_sources = [f for f in csv_files if os.path.exists(os.path.join(csv_dir, f))]
-        lua_path = os.path.join(output_dir, f"{name}.lua")
-        write_lua(lua_path, merged, existing_sources)
+    for name, files in MAPPINGS.items():
+        merged = merge_csvs(csv_dir, files)
+        present = [f for f in files if os.path.exists(os.path.join(csv_dir, f))]
+        write_lua(os.path.join(output_dir, f"{name}.lua"), merged, present)
         total += len(merged)
-        print(f"  {name}.lua: {len(merged)} entries from {len(existing_sources)} files")
+        print(f"  {name}.lua: {len(merged)} entries from {len(present)} files")
     print(f"Total: {total} entries across {len(MAPPINGS)} files")
 
 
 if __name__ == "__main__":
     csv_dir = sys.argv[1] if len(sys.argv) > 1 else "../PoeCharm2/Data/Translate/zh-rCN"
-    output_dir = sys.argv[2] if len(sys.argv) > 2 else "zhCN"
+    output_dir = sys.argv[2] if len(sys.argv) > 2 else "src/zhCN"
     main(csv_dir, output_dir)
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python -m pytest tests/test_csv2lua.py -v`
-Expected: All tests PASS
+Expected: All tests PASS (including `test_preserves_placeholders`)
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add tools/csv2lua.py tests/test_csv2lua.py
-git commit -m "feat: add csv2lua.py translation data converter with tests"
+git commit -m "feat: add csv2lua.py translation converter (preserves {0} templates)"
 ```
 
 ---
 
-## Task 2: Generate Lua dictionary files
+## Task 2: Generate dictionaries + verify match rates
 
-**Files:**
-- Create: `zhCN/gems.lua`
-- Create: `zhCN/items.lua`
-- Create: `zhCN/stats.lua`
-- Create: `zhCN/tree.lua`
-- Create: `zhCN/ui.lua`
-- Create: `zhCN/config.lua`
+**Files:** Create `src/zhCN/*.lua`, `tools/check_coverage.py`
+
+> A big dictionary is worthless if its keys don't match real PoE2 data. PoeCharm2 is a PoE1 tool, so the B-class (`{0}` template) match rate is the make-or-break metric.
 
 - [ ] **Step 1: Run csv2lua.py against PoeCharm2 data**
 
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python tools/csv2lua.py /Users/hesheng/Development/PoeCharm2/Data/Translate/zh-rCN zhCN`
-Expected: Console output showing entry counts for each file:
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python tools/csv2lua.py /Users/hesheng/Development/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
+Expected: per-file counts, ~65,600 total.
+
+- [ ] **Step 2: Verify a generated file is valid Lua and keeps placeholders**
+
+Run:
+```bash
+cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python - <<'PY'
+from pathlib import Path
+stats = Path("src/zhCN/stats.lua").read_text(encoding="utf-8")
+gems = Path("src/zhCN/gems.lua").read_text(encoding="utf-8")
+assert '["Ice Nova"]' in gems and "冰霜新星" in gems
+assert "{0}" in stats
+print("generated dictionaries smoke check passed")
+PY
 ```
-  gems.lua: ~1700 entries from 3 files
-  items.lua: ~5500 entries from 10 files
-  stats.lua: ~43600 entries from 3 files
-  tree.lua: ~11000 entries from 4 files
-  ui.lua: ~2000 entries from 14 files
-  config.lua: ~1800 entries from 9 files
-  Total: ~65600 entries across 6 files
+Expected: `generated dictionaries smoke check passed`.
+
+- [ ] **Step 3: Write & run check_coverage.py (match-rate self-test)**
+
+```python
+#!/usr/bin/env python3
+"""check_coverage.py — report dictionary hit rates against real PoE2 source data.
+
+A-class: gem/item base names; B-class: StatDescriptions templates; C-class: tree node sd.
+Exits non-zero if A < 95%, B < 80%, or C < 90%.
+"""
+from pathlib import Path
+import re
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def unescape_lua_string(s: str) -> str:
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            nxt = s[i + 1]
+            if nxt == "n":
+                out.append("\n")
+            else:
+                out.append(nxt)
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def load_lua_dict(path):
+    text = Path(path).read_text(encoding="utf-8")
+    out = {}
+    for k, v in re.findall(r'\["((?:[^"\\]|\\.)*)"\]\s*=\s*"((?:[^"\\]|\\.)*)"', text):
+        out[unescape_lua_string(k)] = unescape_lua_string(v)
+    return out
+
+
+def quoted_strings(pattern, text):
+    return [unescape_lua_string(x) for x in re.findall(pattern, text)]
+
+
+def real_gem_names():
+    return set(quoted_strings(r'name\s*=\s*"((?:[^"\\]|\\.)*)"', (ROOT / "src/Data/Gems.lua").read_text(encoding="utf-8")))
+
+
+def real_item_base_names():
+    names = set()
+    for path in (ROOT / "src/Data/Bases").glob("*.lua"):
+        names.update(quoted_strings(r'itemBases\["((?:[^"\\]|\\.)*)"\]', path.read_text(encoding="utf-8")))
+    return names
+
+
+def real_stat_templates():
+    texts = set()
+    for path in (ROOT / "src/Data/StatDescriptions").rglob("*.lua"):
+        texts.update(quoted_strings(r'text\s*=\s*"((?:[^"\\]|\\.)*)"', path.read_text(encoding="utf-8")))
+    return texts
+
+
+def real_tree_strings():
+    names, stats = set(), set()
+    for path in (ROOT / "src/TreeData").glob("*/tree.lua"):
+        text = path.read_text(encoding="utf-8")
+        names.update(quoted_strings(r'name\s*=\s*"((?:[^"\\]|\\.)*)"', text))
+        for block in re.findall(r'stats=\{(.*?)\}', text, flags=re.S):
+            stats.update(quoted_strings(r'"((?:[^"\\]|\\.)*)"', block))
+    return names, stats
+
+
+def report(label, real_keys, dicts, threshold):
+    hits = sum(1 for key in real_keys if any(key in d for d in dicts))
+    total = max(len(real_keys), 1)
+    rate = hits / total
+    print(f"{label}: {hits}/{total} = {rate:.1%} (threshold {threshold:.0%})")
+    return rate >= threshold
+
+
+if __name__ == "__main__":
+    zh = ROOT / (sys.argv[1] if len(sys.argv) > 1 else "src/zhCN")
+    gems = load_lua_dict(zh / "gems.lua")
+    items = load_lua_dict(zh / "items.lua")
+    stats = load_lua_dict(zh / "stats.lua")
+    tree = load_lua_dict(zh / "tree.lua")
+    ui = load_lua_dict(zh / "ui.lua")
+    config = load_lua_dict(zh / "config.lua")
+
+    tree_names, tree_stats = real_tree_strings()
+    ok = [
+        report("A gem names", real_gem_names(), [gems, ui, config], 0.95),
+        report("A item bases", real_item_base_names(), [items, ui, config], 0.95),
+        report("B stat templates", real_stat_templates(), [stats], 0.80),
+        report("C passive tree strings", tree_names | tree_stats, [tree, stats], 0.90),
+    ]
+    sys.exit(0 if all(ok) else 1)
 ```
 
-- [ ] **Step 2: Verify a generated file is valid Lua**
-
-Run: `head -20 zhCN/gems.lua`
-Expected: Valid Lua table syntax:
-```lua
--- auto-generated by csv2lua.py
--- sources: Gems_data.csv, Gems_data.txt.csv, Gems_tag.csv
--- entries: 1700
-return {
-    ["1 explosion"] = "1 爆炸",
-    ...
-```
-
-Run: `lua -e "local t = dofile('zhCN/gems.lua'); print(t['Corpse Explosion'])"`
-Expected: `灵柩爆炸` (or similar Chinese text if the key exists)
-
-- [ ] **Step 3: Verify total entry count matches source**
-
-Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python -c "
-import sys; sys.path.insert(0, '.')
-from tools.csv2lua import csv_to_dict
-import os
-csv_dir = '/Users/hesheng/Development/PoeCharm2/Data/Translate/zh-rCN'
-total = 0
-for f in os.listdir(csv_dir):
-    if f.endswith('.csv'):
-        d = csv_to_dict(os.path.join(csv_dir, f))
-        total += len(d)
-        print(f'  {f}: {len(d)}')
-print(f'Total CSV entries: {total}')
-"`
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && python tools/check_coverage.py src/zhCN`
+Expected: all four lines meet their thresholds. If B-class fails, stop after committing the coverage script and add a follow-up Task 2A to normalize PoE1/PoE2 placeholder/key differences before touching Lua UI files.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add zhCN/
-git commit -m "feat: add Chinese translation dictionaries from PoeCharm2 CSV data"
+git add src/zhCN/ tools/check_coverage.py
+git commit -m "feat: add Chinese dictionaries + coverage self-test"
 ```
 
 ---
 
 ## Task 3: Create Translate.lua core module
 
-**Files:**
-- Create: `src/Modules/Translate.lua`
+**Files:** Create `src/Modules/Translate.lua`
 
-- [ ] **Step 1: Write the Translate module**
+- [ ] **Step 1: Write the module** (global-friendly per F2; three-tier fallback per H3; no Unicode re-detection per F7)
 
 ```lua
--- Path of Building
---
--- Module: Translate
--- Chinese localization module.
--- Loads translation dictionaries and injects cnName/cnLabel fields into data objects.
---
+-- Path of Building — Module: Translate
+-- Chinese localization. Loads dictionaries, injects cnName/cnLabel/cnDn,
+-- and serves template translation to StatDescriber.
 
 local Translate = {
     enabled = true,
     dict = {},
-    hasUnicode = false,
 }
 
 function Translate:Init()
-    -- Detect Unicode support (requires SimpleGraphicExtend.dll from PoeCharm)
-    self.hasUnicode = (type(_G.utf8) == "table")
-    if not self.hasUnicode then
-        ConPrintf("[Translate] Warning: Unicode support not detected.")
-        ConPrintf("[Translate] Chinese characters may not render correctly.")
-    end
-
-    -- Load all translation dictionaries
     self.dict = {}
     self:LoadDict("zhCN/gems")
     self:LoadDict("zhCN/items")
-    self:LoadDict("zhCN/stats")
-    self:LoadDict("zhCN/tree")
+    self:LoadDict("zhCN/stats")   -- B-class templates ({0})
+    self:LoadDict("zhCN/tree")    -- A node names + C finished sd
     self:LoadDict("zhCN/ui")
     self:LoadDict("zhCN/config")
-
     ConPrintf("[Translate] Loaded %d translations", self:Count())
 
-    -- Inject cnName / cnLabel into data objects
     self:InjectGemNames()
     self:InjectItemBaseNames()
+    -- displayStats: injected at build creation (Build.lua:310) — see Task 7
+    -- tree nodes: injected after main:LoadTree — see Task 9
+    -- mods/skills/monsters: handled live by StatDescriber — see Task 5
 
-    -- Note: Tree nodes are loaded lazily via main:LoadTree().
-    -- They will be injected when the tree is first loaded.
-    -- See Task 8 for the hook mechanism.
+    if not main.unicode then  -- F7: reuse PoB's detection, don't re-implement
+        ConPrintf("[Translate] Unicode off; install SimpleGraphicExtend.dll for Chinese.")
+    end
 end
 
 function Translate:LoadDict(path)
-    local ok, result = pcall(function()
-        return LoadModule(path)
-    end)
+    local ok, result = pcall(LoadModule, path)
     if ok and type(result) == "table" then
-        for k, v in pairs(result) do
-            self.dict[k] = v
-        end
+        for k, v in pairs(result) do self.dict[k] = v end
     else
-        ConPrintf("[Translate] Warning: Failed to load dictionary: %s", path)
+        ConPrintf("[Translate] Warning: failed to load %s", path)
     end
 end
 
 function Translate:Count()
-    local n = 0
-    for _ in pairs(self.dict) do n = n + 1 end
-    return n
+    local n = 0; for _ in pairs(self.dict) do n = n + 1 end; return n
 end
 
---- Translate a generic string key.
+-- generic finished-string lookup (C-class + fixed UI text)
 function Translate:T(key)
     if not key or not self.enabled then return key end
     return self.dict[key] or key
 end
 
---- Get display name for a data object. Returns cnName (if enabled) or name.
+-- data object display name: cnName -> dict -> english
 function Translate:Name(obj)
     if not obj then return "" end
     if not self.enabled then return obj.name or "" end
-    return obj.cnName or obj.name or ""
+    return obj.cnName or self.dict[obj.name] or obj.name or ""
 end
 
---- Get display label. Returns cnLabel (if enabled) or label.
+-- passive node display name (NEVER overwrite node.dn, F4)
+function Translate:NodeName(node)
+    if not node then return "" end
+    if not self.enabled then return node.dn or "" end
+    return node.cnDn or self.dict[node.dn] or node.dn or ""
+end
+
+-- label: cnLabel -> dict -> label
 function Translate:Label(label, cnLabel)
     if not self.enabled then return label end
-    return cnLabel or label
+    return cnLabel or self.dict[label] or label
 end
 
---- Toggle language between Chinese and English.
+-- B-class: swap English stat template for Chinese, preserving {0} (StatDescriber, Task 5)
+function Translate:TranslateTemplate(template)
+    if not template or not self.enabled then return template end
+    return self.dict[template] or template
+end
+
 function Translate:Toggle()
     self.enabled = not self.enabled
+    self:InvalidateActiveBuild()
     ConPrintf("[Translate] Language: %s", self.enabled and "中文" or "English")
 end
 
------- Data Injection Functions ------
+function Translate:InvalidateActiveBuild()
+    -- Only the BUILD mode exposes calcsTab; LIST mode has nothing to recompute.
+    local build = main and main.modes and main.mode and main.modes[main.mode]
+    if build and build.calcsTab then
+        build.modFlag = true    -- PRIMARY recompute trigger (Build.lua sets self.modFlag in 8 places)
+        build.buildFlag = true  -- rebuild displayed output
+        if build.itemsTab and build.itemsTab.displayItemTooltip then
+            build.itemsTab.displayItemTooltip:Clear()  -- drop cached item tooltip
+        end
+    end
+    -- NOTE: build.calcsTab.modFlag / build.treeTab.modFlag do NOT exist as read flags;
+    -- modFlag lives on the build itself (verified: CalcsTab has no modFlag field).
+end
+
+------ Injection ------
 
 function Translate:InjectGemNames()
     if not data.gems then return end
@@ -468,10 +500,7 @@ function Translate:InjectGemNames()
     for _, gem in pairs(data.gems) do
         if gem.name then
             local cn = self.dict[gem.name]
-            if cn and cn ~= gem.name then
-                gem.cnName = cn
-                count = count + 1
-            end
+            if cn and cn ~= gem.name then gem.cnName = cn; count = count + 1 end
         end
     end
     ConPrintf("[Translate] Injected %d gem names", count)
@@ -482,297 +511,284 @@ function Translate:InjectItemBaseNames()
     local count = 0
     for name, base in pairs(data.itemBases) do
         local cn = self.dict[name]
-        if cn and cn ~= name then
-            base.cnName = cn
-            count = count + 1
-        end
+        if cn and cn ~= name then base.cnName = cn; count = count + 1 end
     end
     ConPrintf("[Translate] Injected %d item base names", count)
 end
 
-function Translate:InjectTreeNodeNames()
-    -- Called after a passive tree is loaded.
-    -- Injects cnName and cnSd into tree nodes.
-    if not data.tree or not data.tree.nodes then return end
+-- displayStats lives on the build (F3); caller passes build.displayStats (Task 7)
+function Translate:InjectDisplayStatLabels(displayStats)
+    if type(displayStats) ~= "table" then return end
+    for _, stat in ipairs(displayStats) do
+        if stat.label then
+            local cn = self.dict[stat.label]
+            if cn and cn ~= stat.label then stat.cnLabel = cn end
+        end
+    end
+end
+
+-- per-tree, after LoadTree (F4/F5): cnDn for names, cnSd for finished stat lines
+function Translate:InjectTreeNodes(treeObj)
+    if not treeObj or not treeObj.nodes then return end
     local count = 0
-    for _, node in pairs(data.tree.nodes) do
-        if node.name then
-            local cn = self.dict[node.name]
-            if cn and cn ~= node.name then
-                node.cnName = cn
-                count = count + 1
-            end
+    for _, node in pairs(treeObj.nodes) do
+        if node.dn then
+            local cn = self.dict[node.dn]
+            if cn and cn ~= node.dn then node.cnDn = cn; count = count + 1 end
         end
         if node.sd then
             node.cnSd = {}
-            for i, desc in ipairs(node.sd) do
-                node.cnSd[i] = self:T(desc)
-            end
+            for i, line in ipairs(node.sd) do node.cnSd[i] = self.dict[line] or line end
         end
     end
-    ConPrintf("[Translate] Injected %d tree node names", count)
+    ConPrintf("[Translate] Injected %d node names", count)
 end
 
 return Translate
 ```
 
-- [ ] **Step 2: Verify module loads without errors**
-
-This will be verified in Task 4 when we hook it into Main.lua.
+- [ ] **Step 2:** Verified in Task 4 (hooked into Main.lua).
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add src/Modules/Translate.lua
-git commit -m "feat: add Translate.lua core localization module"
+git commit -m "feat: add Translate.lua core module (3-tier fallback, template API)"
 ```
 
 ---
 
 ## Task 4: Hook Translate into Main.lua + smoke test
 
-**Files:**
-- Modify: `src/Modules/Main.lua` (lines 17-19)
+**Files:** Modify `src/Modules/Main.lua:20,53-54`
 
-- [ ] **Step 1: Add Translate loading after Data module**
+- [ ] **Step 1: Load as a GLOBAL after Data** (F2/F8)
 
-Open `src/Modules/Main.lua`. After line 20 (`LoadModule("Modules/Data")`), add:
-
-```lua
-LoadModule("Modules/Data")
-LoadModule("Modules/Translate")   -- <-- add this line
-```
-
-Then after line 24 (`LoadModule("Modules/BuildSiteTools")`), add the init call:
-
-```lua
-LoadModule("Modules/BuildSiteTools")
-Translate:Init()                    -- <-- add this line
-```
-
-The resulting section should look like:
-
+`Main.lua` lines 17-24 currently read:
 ```lua
 LoadModule("GameVersions")
 LoadModule("Modules/Common")
 LoadModule("Modules/CalcFormat")
 LoadModule("Modules/Data")
-LoadModule("Modules/Translate")
 LoadModule("Modules/ModTools")
 LoadModule("Modules/ItemTools")
 LoadModule("Modules/CalcTools")
 LoadModule("Modules/BuildSiteTools")
-Translate:Init()
 ```
 
-- [ ] **Step 2: Smoke test — run PoB and check console**
-
-Run: Launch PathOfBuilding.exe (or the appropriate runtime)
-
-Expected console output:
+Change to:
+```lua
+LoadModule("Modules/Data")
+Translate = LoadModule("Modules/Translate")   -- <-- assign to GLOBAL (critical)
+LoadModule("Modules/ModTools")
+LoadModule("Modules/ItemTools")
+LoadModule("Modules/CalcTools")
+LoadModule("Modules/BuildSiteTools")
 ```
-[Translate] Loaded 65600 translations
-[Translate] Injected XXX gem names
-[Translate] Injected XXX item base names
+
+> Do NOT write a bare `LoadModule("Modules/Translate")` — the module returns its table and PoB won't bind it to a global automatically, so later calls would index nil.
+
+- [ ] **Step 2: Initialize after Unicode detection inside `main:Init()`**
+
+`Main.lua` lines 52-54 currently read:
+```lua
+function main:Init()
+    self:DetectUnicodeSupport()
+    self.modes = { }
 ```
 
-If the application crashes, check the error message — it will indicate which dictionary file failed to load.
+Change to:
+```lua
+function main:Init()
+    self:DetectUnicodeSupport()
+    Translate:Init()  -- main.unicode is available; data is already built
+    self.modes = { }
+```
 
-If it loads but shows no Chinese text, that's expected — we haven't modified any rendering code yet.
+- [ ] **Step 3: Smoke test — run PoB and check console**
 
-- [ ] **Step 3: Verify no regressions**
+Run: Launch PathOfBuilding (runtime).
+Expected:
+```
+[Translate] Loaded ~65600 translations
+[Translate] Injected XXXX gem names
+[Translate] Injected XXXX item base names
+```
+No Chinese text appears yet (no rendering changed). If it crashes, the console names the failing dictionary.
 
-Confirm: All PoB functionality works normally in English mode. Toggle `Translate.enabled = false` in the module and restart if needed to verify.
+- [ ] **Step 4: Verify no regressions** — full English functionality intact.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add src/Modules/Main.lua
-git commit -m "feat: hook Translate module into Main.lua startup"
+git commit -m "feat: hook Translate global into Main.lua startup"
 ```
 
 ---
 
-## Task 5: Gem name display — GemSelectControl
+## Task 5: StatDescriber template patch (B-class — highest value)
 
-**Files:**
-- Modify: `src/Classes/GemSelectControl.lua`
+**Files:** Modify `src/Modules/StatDescriber.lua:277`
 
-This task makes gem names appear in Chinese in the dropdown selector.
+> This single patch translates ALL mods/skills/monster stats — the bulk of in-game text. It replaces v1's broken Task 8 (`self:T(desc)` on dynamic lines) and most of v1's Task 9 (tooltip full-string lookup).
 
-- [ ] **Step 1: Modify the dropdown display text (line ~448)**
+- [ ] **Step 1: Swap the template before value substitution**
 
-Find (around line 448):
+In `src/Modules/StatDescriber.lua`, the formatting function returned at `:227` builds each line at `:277`:
+
 ```lua
-local gemText = gemData and gemData.name or "<No matches>"
+        -- current (line ~272-277):
+        local desc = matchLimit(descriptor.description[1], val, quality)
+        if desc then
+            for _, spec in ipairs(desc) do
+                applySpecial(val, spec)
+            end
+            local statDesc = desc.text:gsub("{(%d)}", function(n)
+                ...
 ```
 
-Replace with:
+Insert the template swap so `desc.text` is replaced **before** the gsub chain:
+
 ```lua
+        local desc = matchLimit(descriptor.description[1], val, quality)
+        if desc then
+            for _, spec in ipairs(desc) do
+                applySpecial(val, spec)
+            end
+            local template = desc.text
+            if Translate and Translate.enabled then          -- <-- add
+                template = Translate:TranslateTemplate(desc.text)  -- <-- add
+            end                                              -- <-- add
+            local statDesc = template:gsub("{(%d)}", function(n)   -- <-- desc.text -> template
+                ... -- ALL subsequent :gsub("{}"...), :gsub("{:%+?d}"...) chains unchanged
+```
+
+> Only the variable feeding the first `:gsub` changes (`desc.text` → `template`). The placeholder-fill logic is reused verbatim, so numbers/ranges format identically.
+
+- [ ] **Step 2: Verify — run PoB and inspect mod text**
+
+1. Launch PoB, load a build with items/skills.
+2. Hover an item or open the calc breakdown.
+3. Expected: mod lines like "火焰伤害提高 25%" with the number correctly filled.
+4. Toggle `Translate.enabled=false` (or Ctrl+L after Task 12) → English returns.
+5. Lines whose template isn't in the dict stay English (safe fallback).
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add src/Modules/StatDescriber.lua
+git commit -m "feat: translate stat templates in StatDescriber before value fill"
+```
+
+---
+
+## Task 6: Gem name display — GemSelectControl
+
+**Files:** Modify `src/Classes/GemSelectControl.lua` (lines verified: 344, 448, 625, 636, 654, 664)
+
+- [ ] **Step 1: Dropdown display (line 448)**
+
+```lua
+-- before: local gemText = gemData and gemData.name or "<No matches>"
 local gemText = gemData and Translate:Name(gemData) or "<No matches>"
 ```
 
-- [ ] **Step 2: Modify text setting on gem selection (lines ~625, 636, 654, 664)**
+- [ ] **Step 2: Text on selection (lines 625, 636, 654, 664 — 4 occurrences)**
 
-Find all occurrences of:
 ```lua
-self:SetText(self.gems[self.list[self.selIndex]].name)
-```
-
-Replace each with:
-```lua
+-- before: self:SetText(self.gems[self.list[self.selIndex]].name)
 self:SetText(Translate:Name(self.gems[self.list[self.selIndex]]))
 ```
 
-There are approximately 4 occurrences. Find them with:
-Run: `grep -n 'self:SetText(self.gems\[self.list\[self.selIndex\]\].name)' src/Classes/GemSelectControl.lua`
+Find all: `grep -n 'self:SetText(self.gems\[self.list\[self.selIndex\]\].name)' src/Classes/GemSelectControl.lua`
 
-- [ ] **Step 3: Modify sort comparison to use cnName when enabled (lines ~344-345)**
+- [ ] **Step 3: Sort by display name (lines 344-345)**
 
-Find:
 ```lua
-local nameA = (self.gems[a] and self.gems[a].name) or a
-local nameB = (self.gems[b] and self.gems[b].name) or b
-```
-
-Replace with:
-```lua
+-- before:
+-- local nameA = (self.gems[a] and self.gems[a].name) or a
+-- local nameB = (self.gems[b] and self.gems[b].name) or b
 local nameA = (self.gems[a] and Translate:Name(self.gems[a])) or a
 local nameB = (self.gems[b] and Translate:Name(self.gems[b])) or b
 ```
 
-- [ ] **Step 4: Verify — run PoB and open the gem selector**
+> `self.gems[gemId]` is a direct ref to `build.data.gems[gemId]` (F6), so the `cnName` injected in Task 3 is visible here.
 
-1. Launch PoB
-2. Open a build, go to Skills tab
-3. Click on a gem slot to open the dropdown
-4. Expected: Gem names should appear in Chinese (e.g., "冰霜脉冲" instead of "Ice Nova")
-5. Search should still work by typing (both English and Chinese if Unicode supported)
+- [ ] **Step 4: Verify** — Skills tab → open a gem slot → names show in Chinese; typing still searches (English always; Chinese if Unicode).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/Classes/GemSelectControl.lua
-git commit -m "feat: display Chinese gem names in GemSelectControl dropdown"
+git commit -m "feat: display Chinese gem names in GemSelectControl"
 ```
 
 ---
 
-## Task 6: BuildDisplayStats label injection + display
+## Task 7: displayStats labels (correct path + timing)
 
-**Files:**
-- Modify: `src/Modules/BuildDisplayStats.lua`
-- Modify: `src/Classes/CalcSectionControl.lua`
+**Files:** Modify `src/Modules/Build.lua:310`, `src/Classes/CalcSectionControl.lua:246`
 
-This task translates sidebar stat labels like "Average Hit" → "平均击中".
+> Fixes v1's double bug: `displayStats` is `build.displayStats` (not a global / not `data.displayStats`, F3), and must be injected when the build is created, not at startup.
 
-- [ ] **Step 1: Add cnLabel to BuildDisplayStats entries**
-
-We need to add a `cnLabel` field to each entry in the `displayStats` table. Instead of manually editing 263 lines, we'll leverage the existing `ui.lua` dictionary at runtime.
-
-Open `src/Classes/CalcSectionControl.lua`. Find where `subSec.label` is rendered (around line 236):
+- [ ] **Step 1: Inject cnLabel right after the build loads displayStats (Build.lua:310)**
 
 ```lua
-DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", textColor..subSec.label..":")
+-- current:
+self.displayStats, self.minionDisplayStats, self.extraSaveStats = LoadModule("Modules/BuildDisplayStats")
+-- add:
+if Translate then
+    Translate:InjectDisplayStatLabels(self.displayStats)
+    Translate:InjectDisplayStatLabels(self.minionDisplayStats)
+end
 ```
 
-Replace with:
+- [ ] **Step 2: Render the label via Translate:Label (CalcSectionControl.lua:246)**
+
 ```lua
+-- before (:246): DrawString(x+3, lineY+3, "LEFT", 16, "VAR BOLD", textColor..subSec.label..":")
 local displayLabel = Translate:Label(subSec.label, subSec.cnLabel)
 DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", textColor..displayLabel..":")
 ```
 
-Find the second occurrence where subSec.data.extra is rendered (same area):
+Also update the width measurement in the same block (:248):
 ```lua
-local x = x + 3 + DrawStringWidth(16, "VAR BOLD", subSec.label) + 10
-```
-
-Replace with:
-```lua
+-- before (:248): ...DrawStringWidth(16, "VAR BOLD", subSec.label) + 10
 local x = x + 3 + DrawStringWidth(16, "VAR BOLD", displayLabel) + 10
 ```
 
-- [ ] **Step 2: Inject cnLabel into displayStats at startup**
+> `subSec.label` is also used as a logic key (`:22` builds `subSec.id` from it), so never overwrite `label` — only read `cnLabel` alongside it. The collapsed-section header at `:240` (`"^8"..subSec.label`) can take the same `displayLabel` treatment.
 
-In `src/Modules/Translate.lua`, add to the `Init()` function (after `InjectItemBaseNames()`):
-
-```lua
-self:InjectDisplayStatLabels()
-```
-
-Add the function:
-
-```lua
-function Translate:InjectDisplayStatLabels()
-    if not displayStats then return end
-    local count = 0
-    for _, stat in ipairs(displayStats) do
-        if stat.label then
-            local cn = self.dict[stat.label]
-            if cn and cn ~= stat.label then
-                stat.cnLabel = cn
-                count = count + 1
-            end
-        end
-    end
-    ConPrintf("[Translate] Injected %d display stat labels", count)
-end
-```
-
-Note: `displayStats` is a local in `BuildDisplayStats.lua` but is returned. In `Data.lua` it's loaded and stored. Check the exact variable path — it may be `data.displayStats` or loaded differently. Verify by searching:
-
-Run: `grep -rn "displayStats" src/Modules/Data.lua | head -5`
-
-Adjust the function to use the correct path (e.g., `data.displayStats` instead of just `displayStats`).
-
-- [ ] **Step 3: Verify — run PoB and check sidebar stats**
-
-1. Launch PoB with a build
-2. Look at the sidebar (left panel) stat labels
-3. Expected: Labels like "Average Hit" should show as "平均击中" when Translate.enabled is true
+- [ ] **Step 3: Verify** — sidebar stat labels (e.g., "Average Hit" → "平均击中") in Chinese.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/Modules/Translate.lua src/Classes/CalcSectionControl.lua
-git commit -m "feat: translate sidebar stat labels via cnLabel injection"
+git add src/Modules/Build.lua src/Classes/CalcSectionControl.lua
+git commit -m "feat: translate displayStats labels (build-scoped injection)"
 ```
 
 ---
 
-## Task 7: Build.lua sidebar labels
+## Task 8: Build.lua hardcoded sidebar labels
 
-**Files:**
-- Modify: `src/Modules/Build.lua`
+**Files:** Modify `src/Modules/Build.lua` (~1779-1864)
 
-This translates hardcoded sidebar labels like "LIFE", "ARMOUR", "EVASION" etc.
-
-- [ ] **Step 1: Identify all hardcoded label strings**
+- [ ] **Step 1: Find hardcoded labels**
 
 Run: `grep -n 'DrawString.*"LIFE"\|"ARMOUR"\|"EVASION"\|"ENERGY SHIELD"\|"BLOCK"\|"RESISTS"\|"DODGE"\|"WARD"' src/Modules/Build.lua`
 
-These are around lines 1779-1864 in the monster stats section.
+- [ ] **Step 2: Wrap each with Translate:T()**
 
-- [ ] **Step 2: Replace each hardcoded string with Translate:T() call**
-
-For each hardcoded label, replace:
 ```lua
-DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", "LIFE")
-```
-with:
-```lua
-DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("LIFE"))
+-- before: DrawString(..., "VAR BOLD", "LIFE")
+DrawString(..., "VAR BOLD", Translate:T("LIFE"))
 ```
 
-Repeat for: "ENERGY SHIELD", "ARMOUR", "EVASION", "BLOCK", "RESISTS", "DODGE", "WARD", and any other hardcoded stat labels found in step 1.
+Repeat for each label found. Ensure `LIFE`/`ARMOUR`/etc. exist as keys in `ui.lua`/`config.lua` (else they stay English — acceptable).
 
-Note: The exact line numbers may vary. Use the grep output from step 1 to find them all.
-
-- [ ] **Step 3: Verify — run PoB and check sidebar**
-
-1. Launch PoB with a build
-2. Look at the character panel / monster stats sidebar
-3. Expected: Labels should show Chinese translations when enabled
+- [ ] **Step 3: Verify** — character/monster panel labels in Chinese.
 
 - [ ] **Step 4: Commit**
 
@@ -783,367 +799,240 @@ git commit -m "feat: translate hardcoded sidebar labels in Build.lua"
 
 ---
 
-## Task 8: Passive tree node display
+## Task 9: Passive tree node display
 
-**Files:**
-- Modify: `src/Classes/PassiveTreeView.lua`
+**Files:** Modify `src/Modules/Main.lua:315` (`main:LoadTree`), `src/Classes/PassiveTreeView.lua:1554`
 
-This translates passive tree node names and stat descriptions in the tree view and tooltips.
+> Fixes v1's field error: the tree renders `node.dn` (not `node.name`), and `node.dn` is used in logic (`dn=="Intelligence"`, F4) so it must NOT be overwritten. Names go to `node.cnDn`; finished stat lines (`node.sd`, F5) go to `node.cnSd` and are translated by full-string lookup against `tree_sd`.
 
-- [ ] **Step 1: Hook tree node injection into tree loading**
-
-The passive tree is loaded lazily via `main:LoadTree(treeVersion)` in `Main.lua:315`. We need to inject cnName after the tree loads.
-
-In `src/Modules/Main.lua`, find the `main:LoadTree` function (around line 315):
+- [ ] **Step 1: Inject after the tree is built (Main.lua:315)**
 
 ```lua
 function main:LoadTree(treeVersion)
     if self.tree[treeVersion] then
-        data.setJewelRadiiGlobally(treeVersion)
-        return self.tree[treeVersion]
+        ...
     elseif isValueInTable(treeVersionList, treeVersion) then
         data.setJewelRadiiGlobally(treeVersion)
         self.tree[treeVersion] = new("PassiveTree", treeVersion)
+        if Translate then Translate:InjectTreeNodes(self.tree[treeVersion]) end  -- <-- add
         return self.tree[treeVersion]
     end
 ```
 
-After the `self.tree[treeVersion] = new("PassiveTree", treeVersion)` line, add:
+- [ ] **Step 2: Render node name via NodeName (PassiveTreeView.lua:1554)**
 
 ```lua
-        self.tree[treeVersion] = new("PassiveTree", treeVersion)
-        Translate:InjectTreeNodeNamesForTree(self.tree[treeVersion])  -- <-- add
-        return self.tree[treeVersion]
+-- before: local nodeName = node.dn
+local nodeName = Translate:NodeName(node)
+-- the colored variant at :1556 then uses nodeName as-is:
+--   nodeName = "^xF8E6CA" .. node.dn   ->   "^xF8E6CA" .. Translate:NodeName(node)
 ```
 
-Add the tree-specific injection function to `Translate.lua`:
+- [ ] **Step 3: Use cnSd for stat lines in the node tooltip**
 
+Find where `node.sd` is iterated for tooltip text (e.g. near `:1487-1490`). Replace the iterated source:
 ```lua
-function Translate:InjectTreeNodeNamesForTree(treeObj)
-    if not treeObj or not treeObj.nodes then return end
-    local count = 0
-    for _, node in pairs(treeObj.nodes) do
-        if node.name then
-            local cn = self.dict[node.name]
-            if cn and cn ~= node.name then
-                node.cnName = cn
-                count = count + 1
-            end
-        end
-        if node.sd then
-            node.cnSd = {}
-            for i, desc in ipairs(node.sd) do
-                node.cnSd[i] = self:T(desc)
-            end
-        end
-    end
-    ConPrintf("[Translate] Injected %d tree node names for version %s", count, treeObj.version or "?")
-end
+local sd = (Translate and Translate.enabled and node.cnSd) or node.sd
+for index, line in ipairs(sd) do
+    ...
 ```
 
-- [ ] **Step 2: Modify PassiveTreeView to display cnName**
+> Leave `node.dn:lower()` search (`:1480`) and the `dn=="Intelligence"` logic (`:558-562`) UNCHANGED — those are logic, not display.
 
-Run: `grep -n 'node\.name\|\.sd\[' src/Classes/PassiveTreeView.lua | head -20`
-
-For each place where `node.name` is rendered (typically in tooltip building or node label drawing), replace:
-```lua
--- rendering node name
-DrawString(x, y, "LEFT", 16, "VAR", node.name)
-
--- with
-DrawString(x, y, "LEFT", 16, "VAR", Translate:Name(node))
-```
-
-For stat descriptions in tooltips, replace:
-```lua
--- rendering node.sd entries
-for _, line in ipairs(node.sd) do
-
--- with
-local sd = (Translate.enabled and node.cnSd) or node.sd
-for _, line in ipairs(sd) do
-```
-
-The exact locations depend on the PassiveTreeView code structure. Search and identify each occurrence.
-
-- [ ] **Step 3: Verify — run PoB and hover over passive tree nodes**
-
-1. Launch PoB, go to Tree tab
-2. Hover over passive nodes
-3. Expected: Node names and stat descriptions should appear in Chinese
-4. Allocating/deallocating nodes should still work correctly
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add src/Modules/Main.lua src/Modules/Translate.lua src/Classes/PassiveTreeView.lua
-git commit -m "feat: translate passive tree node names and stat descriptions"
-```
-
----
-
-## Task 9: Tooltip text translation
-
-**Files:**
-- Modify: `src/Classes/Tooltip.lua`
-
-This is the largest-impact change — `Tooltip:AddLine()` is called 351 times across the codebase. Translating at this single point covers all tooltips.
-
-- [ ] **Step 1: Modify TooltipClass:AddLine to translate text**
-
-Open `src/Classes/Tooltip.lua`. Find the `AddLine` function (line 111):
-
-```lua
-function TooltipClass:AddLine(size, text, font, background)
-    if text then
-        local fontToUse
-        if main.showFlavourText then
-            fontToUse = font or "VAR"
-        else
-            fontToUse = "VAR"
-        end
-```
-
-After `if text then`, add translation:
-
-```lua
-function TooltipClass:AddLine(size, text, font, background)
-    if text then
-        -- Translate text if localization is enabled
-        if Translate and Translate.enabled then
-            text = Translate:TranslateTooltipText(text)
-        end
-        local fontToUse
-```
-
-- [ ] **Step 2: Add the tooltip text translation helper to Translate.lua**
-
-Add to `src/Modules/Translate.lua`:
-
-```lua
---- Translate tooltip text, preserving PoB color codes (^xRRGGBB, ^0-^9).
-function Translate:TranslateTooltipText(text)
-    if not text or not self.enabled then return text end
-
-    -- PoB uses ^X color codes. We need to:
-    -- 1. Strip color codes to get the plain text
-    -- 2. Look up the plain text in the dictionary
-    -- 3. If found, replace the plain portion with translation, keeping color codes
-    --
-    -- For simple cases (text is just a translatable string with optional color prefix):
-    local plain = text:gsub("%^%d", ""):gsub("%^x%x%x%x%x%x", "")
-    local cn = self.dict[plain]
-
-    if cn then
-        -- Re-apply any leading color code from original text
-        local colorPrefix = text:match("^(%^%d)") or text:match("^(%^x%x%x%x%x%x)") or ""
-        return colorPrefix .. cn
-    end
-
-    return text
-end
-```
-
-Note: This is a simplified implementation that handles the common case of color code + plain text. Complex cases (text with embedded color changes, dynamic values) will fall through untranslated, which is safe — they just show in English.
-
-- [ ] **Step 3: Verify — run PoB and check item tooltips**
-
-1. Launch PoB with a build that has items equipped
-2. Hover over items in the Items tab
-3. Expected: Some tooltip lines should show Chinese translations
-4. Stat descriptions and mod text may or may not translate depending on CSV coverage
-5. Verify no crashes or garbled text
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add src/Classes/Tooltip.lua src/Modules/Translate.lua
-git commit -m "feat: add tooltip text translation in AddLine"
-```
-
----
-
-## Task 10: SkillsTab + ItemsTab + ConfigTab
-
-**Files:**
-- Modify: `src/Classes/SkillsTab.lua`
-- Modify: `src/Classes/ItemsTab.lua`
-- Modify: `src/Classes/ConfigTab.lua`
-
-These tabs display skill names, item names, and config option labels.
-
-- [ ] **Step 1: SkillsTab — translate skill slot display names**
-
-Run: `grep -n 'gemData\.name\|gem\.name\|skill\.name' src/Classes/SkillsTab.lua | head -15`
-
-For each place where gem/skill names are displayed, wrap with `Translate:Name()`:
-```lua
--- Before
-DrawString(x, y, "LEFT", 16, "VAR", gemData.name)
-
--- After
-DrawString(x, y, "LEFT", 16, "VAR", Translate:Name(gemData))
-```
-
-- [ ] **Step 2: ItemsTab — translate item display names**
-
-Run: `grep -n 'item\.name\|baseName\|itemBase\.name' src/Classes/ItemsTab.lua | head -15`
-
-For item name display, replace with `Translate:Name()`:
-```lua
--- Before
-DrawString(x, y, "LEFT", 16, "VAR", item.name)
-
--- After
-DrawString(x, y, "LEFT", 16, "VAR", Translate:Name(item))
-```
-
-For item base names in dropdowns/lists, use `Translate:Name()` on the itemBase object.
-
-- [ ] **Step 3: ConfigTab — translate config option labels**
-
-Run: `grep -n '\.label\|DrawString.*"Enemy .*\|DrawString.*"Player' src/Classes/ConfigTab.lua | head -15`
-
-Config options use a list of options with labels. Inject cnLabel similar to BuildDisplayStats:
-
-Add to `Translate.lua` Init():
-```lua
-self:InjectConfigOptionLabels()
-```
-
-```lua
-function Translate:InjectConfigOptionLabels()
-    local count = 0
-    -- Config options are stored in the calcs environment
-    -- Search for the specific data structure and inject cnLabel
-    if data.configOptions then
-        for _, opt in ipairs(data.configOptions) do
-            if opt.label then
-                local cn = self.dict[opt.label]
-                if cn and cn ~= opt.label then
-                    opt.cnLabel = cn
-                    count = count + 1
-                end
-            end
-            if opt.options then
-                for _, sub in ipairs(opt.options) do
-                    if sub.label then
-                        local cn = self.dict[sub.label]
-                        if cn and cn ~= sub.label then
-                            sub.cnLabel = cn
-                            count = count + 1
-                        end
-                    end
-                end
-            end
-        end
-    end
-    ConPrintf("[Translate] Injected %d config option labels", count)
-end
-```
-
-Verify the exact data structure by searching:
-Run: `grep -rn "configOption\|ConfigOption" src/Modules/Data.lua | head -5`
-
-- [ ] **Step 4: Verify — run PoB and check all three tabs**
-
-1. Skills tab: gem names in slots should be Chinese
-2. Items tab: item names should be Chinese
-3. Config tab: option labels and dropdown options should be Chinese
+- [ ] **Step 4: Verify** — Tree tab: node names + stat lines in Chinese on hover; allocation still works; attribute nodes (Int/Dex/Str) behave correctly.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/Classes/SkillsTab.lua src/Classes/ItemsTab.lua src/Classes/ConfigTab.lua src/Modules/Translate.lua
-git commit -m "feat: translate skill, item, and config display names"
+git add src/Modules/Main.lua src/Classes/PassiveTreeView.lua
+git commit -m "feat: translate passive tree node names (cnDn) and stats (cnSd)"
 ```
 
 ---
 
-## Task 11: Language toggle + font detection polish
+## Task 10: Item list/DB names + Config labels (verified anchors)
 
-**Files:**
-- Modify: `src/Modules/Translate.lua`
-- Modify: `src/Modules/Main.lua`
+> **Scope correction (verified against source):**
+> - SkillsTab gem names render through a `GemSelectControl` (`SkillsTab.lua:747`) — **already covered by Task 6**; SkillsTab needs no separate gem-name edit.
+> - Item names render through `ItemListControl`/`ItemDBControl` (`ItemsTab.lua:322,347`), **not** ItemsTab directly.
+> - **Red line:** `gemInstance.nameSpec` and rare/magic `item.name` are user-entered / randomly-generated text — NEVER translate them. Only fixed strings (unique names, base names, UI labels) get translated.
 
-- [ ] **Step 1: Add keyboard shortcut for language toggle**
+**Files:** Modify `src/Classes/ItemListControl.lua:128`, `src/Classes/ItemDBControl.lua:318`, `src/Classes/ConfigTab.lua:160,544`
 
-In `src/Modules/Main.lua`, find the `OnKeyDown` handler. Add a shortcut (e.g., Ctrl+L):
+- [ ] **Step 1: ItemListControl — translate unique/relic names in GetRowValue (:128)**
 
-Find the section where key handlers are defined. Add before any existing key handler:
+`GetRowValue` (line ~128) currently returns:
 ```lua
--- Toggle translation language
-if key == "l" and IsKeyDown("CTRL") then
-    Translate:Toggle()
-    return
+return colorCodes[item.rarity] .. item.name .. used
+```
+Translate ONLY UNIQUE/RELIC items (their `item.name` is a real unique name present in `Uniques.txt.csv`); leave rare/magic/normal names untouched:
+```lua
+local displayName = item.name
+if Translate and Translate.enabled and (item.rarity == "UNIQUE" or item.rarity == "RELIC") then
+    displayName = Translate:T(item.name)
+end
+return colorCodes[item.rarity] .. displayName .. used
+```
+
+- [ ] **Step 2: ItemDBControl — same treatment in its GetRowValue (:318)**
+
+```lua
+-- before: return colorCodes[item.rarity] .. item.name
+local displayName = item.name
+if Translate and Translate.enabled and (item.rarity == "UNIQUE" or item.rarity == "RELIC") then
+    displayName = Translate:T(item.name)
+end
+return colorCodes[item.rarity] .. displayName
+```
+
+> Item **base** names (weapon/armour bases) are injected as `cnName` in Task 3 and surface through tooltips (Tasks 5/11). This task only covers the unique/relic names shown in the item lists.
+
+- [ ] **Step 3: ConfigTab — wrap the fixed option labels (:160, :544)**
+
+`varData.label` comes from `LoadModule("Modules/ConfigOptions")` (`ConfigTab.lua:13`) — a fixed UI string. Wrap it where controls are built:
+```lua
+-- line ~160 (CheckBoxControl):  ...varData.label...   ->  Translate:T(varData.label)
+-- line ~544 (LabelControl):     "^7"..varData.label   ->  "^7"..Translate:T(varData.label)
+```
+No `cnLabel` injection needed — `varData.label` is a plain string keyed in `config.lua`/`ui.lua`.
+
+- [ ] **Step 4: Verify**
+1. Items tab: saved/equipped **unique** items show Chinese names; **rare** items keep their rolled names (not translated).
+2. Unique/Rare DB lists: unique names in Chinese.
+3. Config tab: option labels + checkbox labels in Chinese.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/Classes/ItemListControl.lua src/Classes/ItemDBControl.lua src/Classes/ConfigTab.lua
+git commit -m "feat: translate unique item names in lists + config labels"
+```
+
+---
+
+## Task 11: Tooltip per-line fallback
+
+**Files:** Modify `src/Classes/Tooltip.lua:119`
+
+> Most mod text is already Chinese (translated by StatDescriber before it reaches AddLine). This task only adds a per-line fallback for fixed UI lines. Translate INSIDE the `\n` split loop, not the whole `text` (H1).
+
+- [ ] **Step 1: Per-line translation in the split loop (line 119)**
+
+```lua
+function TooltipClass:AddLine(size, text, font, background)
+    if text then
+        local fontToUse = main.showFlavourText and (font or "VAR") or "VAR"
+        for line in s_gmatch(text .. "\n", "([^\n]*)\n") do
+            if Translate and Translate.enabled then line = Translate:T(line) end  -- <-- add
+            ... -- existing Equipping/Removing + wrap/insert logic, using `line`
+        end
+    end
 end
 ```
 
-- [ ] **Step 2: Verify toggle works**
-
-1. Launch PoB
-2. Press Ctrl+L
-3. Expected: Console shows `[Translate] Language: English`
-4. Press Ctrl+L again
-5. Expected: Console shows `[Translate] Language: 中文` and UI text switches
+- [ ] **Step 2: Verify** — item/skill tooltips: fixed lines (e.g., "Right click to remove") localized; mod lines already Chinese from Task 5; no crashes/garbling.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add src/Modules/Translate.lua src/Modules/Main.lua
-git commit -m "feat: add Ctrl+L language toggle shortcut"
+git add src/Classes/Tooltip.lua
+git commit -m "feat: per-line fallback translation in Tooltip:AddLine"
 ```
 
 ---
 
-## Task 12: Install script + README
+## Task 12: Language toggle + font hint
 
-**Files:**
-- Create: `install.md`
-- Create: `tools/install.py` (or `install.sh`)
+**Files:** Modify `src/Modules/Main.lua` (`main:OnKeyDown` at :491)
 
-- [ ] **Step 1: Write README with install instructions**
+- [ ] **Step 1: Verify Ctrl+L is free**
 
-Create `README_ZH.md` at project root with:
+Run: `cd /Users/hesheng/Development/PathOfBuilding-PoE2 && rg -n 'key == "l"|IsKeyDown\\("CTRL"\\)' src/Modules/Main.lua src/Classes`
+Expected: no existing `key == "l" and IsKeyDown("CTRL")` binding.
+
+- [ ] **Step 2: Add the shortcut in main:OnKeyDown (:491)**
+
+```lua
+function main:OnKeyDown(key, doubleClick)
+    if key == "l" and IsKeyDown("CTRL") and Translate then
+        Translate:Toggle()
+        return
+    end
+    t_insert(self.inputEvents, { type = "KeyDown", key = key, doubleClick = doubleClick })
+end
+```
+
+- [ ] **Step 3: Verify invalidation is already in `Translate:Toggle()`**
+
+Confirm `src/Modules/Translate.lua` contains this function from Task 3:
+```lua
+function Translate:InvalidateActiveBuild()
+    -- Only the BUILD mode exposes calcsTab; LIST mode has nothing to recompute.
+    local build = main and main.modes and main.mode and main.modes[main.mode]
+    if build and build.calcsTab then
+        build.modFlag = true    -- PRIMARY recompute trigger (Build.lua sets self.modFlag in 8 places)
+        build.buildFlag = true  -- rebuild displayed output
+        if build.itemsTab and build.itemsTab.displayItemTooltip then
+            build.itemsTab.displayItemTooltip:Clear()  -- drop cached item tooltip
+        end
+    end
+    -- NOTE: build.calcsTab.modFlag / build.treeTab.modFlag do NOT exist as read flags;
+    -- modFlag lives on the build itself (verified: CalcsTab has no modFlag field).
+end
+```
+
+- [ ] **Step 4: Verify** — Ctrl+L flips console language line AND UI text switches without restart.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/Modules/Main.lua
+git commit -m "feat: Ctrl+L language toggle with redraw"
+```
+
+---
+
+## Task 13: Install script + README
+
+**Files:** Create `README_ZH.md`, `tools/install.py`
+
+> Because this plugin patches PoB source (Main/StatDescriber/Build/PassiveTreeView/CalcSectionControl/GemSelectControl/Tooltip/Tabs), distribution must apply patches, not just copy files.
+
+- [ ] **Step 1: Write README_ZH.md**
 
 ```markdown
 # Path of Building (PoE2) — 中文本地化插件
 
 ## 安装
-
-1. 确保已安装 PathOfBuilding-PoE2
-2. 将 `SimpleGraphicExtend.dll` 复制到 PoB 的 `runtime/` 目录
-3. 将 `FZ_ZY.ttf` 复制到 PoB 的 `runtime/SimpleGraphic/Fonts/` 目录
-4. 将 `zhCN/` 目录复制到 PoB 根目录
-5. 将 `src/Modules/Translate.lua` 复制到 PoB 的 `src/Modules/` 目录
-6. 按照补丁说明修改 `src/Modules/Main.lua`（添加 2 行代码）
+1. 安装 PathOfBuilding-PoE2
+2. `SimpleGraphicExtend.dll` → PoB `runtime/`
+3. `FZ_ZY.ttf` → PoB `runtime/SimpleGraphic/Fonts/`
+4. `src/zhCN/` → PoB `src/zhCN/`
+5. `src/Modules/Translate.lua` → PoB `src/Modules/`
+6. 运行 `python tools/install.py`（自动应用源码补丁）或按补丁说明手动修改
 
 ## 使用
+- 启动后自动中文；`Ctrl+L` 切换中英文
 
-- 启动 PoB 后自动显示中文界面
-- 按 `Ctrl+L` 可切换中英文
-
-## 更新翻译数据
-
-```bash
-python tools/csv2lua.py /path/to/PoeCharm2/Data/Translate/zh-rCN zhCN
-```
+## 更新翻译
+`python tools/csv2lua.py /path/to/PoeCharm2/Data/Translate/zh-rCN src/zhCN`
+`python tools/check_coverage.py src/zhCN`   # 验证命中率
 
 ## 字体依赖
-
-中文显示需要 PoeCharm2 的 `SimpleGraphicExtend.dll`。该 DLL 为 SimpleGraphic 引擎添加 Unicode 支持。
-无此 DLL 时，翻译数据仍会加载，但中文字符可能无法正确渲染。
+中文需 PoeCharm2 的 `SimpleGraphicExtend.dll`（为 SimpleGraphic 加 Unicode 支持）。
+无此 DLL 时翻译仍加载，但中文可能无法正确渲染。
 
 ## 致谢
-
-翻译数据来源于 [PoeCharm2](https://github.com/) 项目。
+翻译数据来源于 PoeCharm2 项目。
 ```
 
-- [ ] **Step 2: Commit**
+- [ ] **Step 2: install.py applies the source patches idempotently** (insert markers so re-runs don't double-patch; back up originals).
+
+- [ ] **Step 3: Commit**
 
 ```bash
-git add README_ZH.md
-git commit -m "docs: add Chinese plugin README with install instructions"
+git add README_ZH.md tools/install.py
+git commit -m "docs: add Chinese plugin README + patch installer"
 ```
 
 ---
@@ -1154,24 +1043,24 @@ git commit -m "docs: add Chinese plugin README with install instructions"
 
 | Spec Section | Task |
 |---|---|
-| 3. Translate.lua core module | Task 3 |
-| 4. csv2lua.py + dictionary format | Task 1, 2 |
-| 5. UI file modifications (11 files) | Tasks 5-10 |
-| 6. Font detection | Task 3 (CheckFontSupport), Task 12 (README) |
-| 7. Language switching | Task 11 |
-| 8. Install + distribution | Task 12 |
-| 9. Implementation phases | All tasks follow Phase 1-4 order |
+| §3 Translate.lua (global, 3-tier fallback) | Task 3, 4 |
+| §4 StatDescriber template patch (B-class) | Task 5 |
+| §5 / §7 csv2lua + dictionaries + coverage | Task 1, 2 |
+| §6 UI modifications | Tasks 6-11 |
+| §8 Font detection (reuse main.unicode) | Task 3 (Init), Task 13 (README) |
+| Language switching | Task 12 |
+| Install + distribution (patches) | Task 13 |
 
-### Placeholder Scan
+### Honest gaps (verify at implementation time — not yet pinned)
 
-- Task 8, Step 2: "Search and identify each occurrence" — the exact line numbers depend on PassiveTreeView code. The grep command is provided to find them. This is acceptable since the exact locations must be verified at implementation time.
-- Task 10, Step 3: Config option data structure path needs verification. The grep command is provided. Acceptable.
+- **B-class match rate (Task 2):** the single biggest risk. PoeCharm2 is a PoE1 tool; if `statDescriptions.csv` placeholder format diverges from PoE2 `desc.text`, hit rate drops and Task 5 silently falls back to English. The coverage gate (≥80%) catches this; a normalization map may be required.
+- **ConfigTab structure (Task 10 Step 3):** option-label data path not pinned; grep before editing.
+- **Toggle redraw (Task 12 Step 3):** exact recompute flag not pinned; grep `buildFlag`/`modFlag`.
+- **SkillsTab/ItemsTab name fields (Task 10):** exact `.name` render sites found via grep at impl time.
 
-### Type Consistency
+### Type Consistency (real, not assumed)
 
-- `Translate:Name(obj)` returns `string` — used consistently in Tasks 5, 7, 8, 10
-- `Translate:Label(label, cnLabel)` returns `string` — used in Task 6
-- `Translate:T(key)` returns `string` — used in Tasks 7, 8, 9
-- `gem.cnName` field injected in `InjectGemNames()` — read in Task 5 via `Translate:Name()`
-- `stat.cnLabel` field injected in `InjectDisplayStatLabels()` — read in Task 6
-- All consistent.
+- `Translate:Name(obj)` / `:NodeName(node)` / `:Label(l,cn)` / `:T(k)` / `:TranslateTemplate(t)` → all return `string`.
+- `gem.cnName` (Task 3) read in Task 6; `stat.cnLabel` (Task 3) read in Task 7; `node.cnDn`/`node.cnSd` (Task 3) read in Task 9.
+- `node.dn`, `gem.name`, `data.itemBases` keys — read-only logic fields, never written. ✓
+- B-class needs NO injected field — it intercepts at format time (Task 5). This is why v1's empty `InjectStatDescriptions` is correctly gone.
