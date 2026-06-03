@@ -185,7 +185,8 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 				self.showStatDifferences = not self.showStatDifferences
 			elseif event.key == "c" and IsKeyDown("CTRL") and self.hoverNode and self.hoverNode.type ~= "Socket" then
 				local result = "# ".. Translate:NodeName(self.hoverNode) .. "\n"
-				for _, line in ipairs(self.hoverNode.sd) do
+				local sd = (self.hoverNode.cnSd and Translate and Translate.enabled and self.hoverNode.cnSd) or self.hoverNode.sd
+				for _, line in ipairs(sd) do
 					result = result .. line .. "\n"
 				end
 				Copy(result)

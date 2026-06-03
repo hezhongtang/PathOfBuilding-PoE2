@@ -62,7 +62,7 @@ end
 
 -- label: cnLabel -> dict -> label
 function Translate:Label(label, cnLabel)
-    if not self.enabled then return label end
+    if not label or not self.enabled then return label end
     return cnLabel or self.dict[label] or label
 end
 
