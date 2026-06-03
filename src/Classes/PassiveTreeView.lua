@@ -184,8 +184,9 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 			elseif event.key == "d" and IsKeyDown("CTRL") then
 				self.showStatDifferences = not self.showStatDifferences
 			elseif event.key == "c" and IsKeyDown("CTRL") and self.hoverNode and self.hoverNode.type ~= "Socket" then
-				local result = "# ".. self.hoverNode.dn .. "\n"
-				for _, line in ipairs(self.hoverNode.sd) do
+				local result = "# ".. Translate:NodeName(self.hoverNode) .. "\n"
+				local sd = (self.hoverNode.cnSd and Translate and Translate.enabled and self.hoverNode.cnSd) or self.hoverNode.sd
+				for _, line in ipairs(sd) do
 					result = result .. line .. "\n"
 				end
 				Copy(result)
@@ -1551,9 +1552,9 @@ function PassiveTreeViewClass:AddNodeName(tooltip, node, build)
 	if node.unlockConstraint then
 		tooltip.tooltipHeader = "ORACLE_" .. tooltip.tooltipHeader
 	end
-	local nodeName = node.dn
+	local nodeName = Translate:NodeName(node)
 	if main.showFlavourText then
-		nodeName = "^xF8E6CA" .. node.dn
+		nodeName = "^xF8E6CA" .. Translate:NodeName(node)
 	end
 	tooltip.center = true
 	tooltip:AddLine(24, nodeName..(launch.devModeAlt and " ["..node.id.."]" or ""), "FONTIN")
@@ -1821,7 +1822,8 @@ function PassiveTreeViewClass:AddNodeTooltip(tooltip, node, build, incSmallPassi
 			localIncEffect = processTimeLostModsAndGetLocalEffect(mNode, build)
 		end
 		for i, line in ipairs(mNode.sd) do
-			addModInfoToTooltip(mNode, i, line, localIncEffect)
+			local displayLine = (mNode.cnSd and mNode.cnSd[i]) or (Translate and Translate:T(line)) or line
+			addModInfoToTooltip(mNode, i, displayLine, localIncEffect)
 		end
 		-- add child tooltip for skills
 		self.skillTooltip:Clear()

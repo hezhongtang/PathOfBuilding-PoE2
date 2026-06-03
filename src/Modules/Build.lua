@@ -308,6 +308,10 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 
 	-- List of display stats
 	self.displayStats, self.minionDisplayStats, self.extraSaveStats = LoadModule("Modules/BuildDisplayStats")
+	if Translate then
+		Translate:InjectDisplayStatLabels(self.displayStats)
+		Translate:InjectDisplayStatLabels(self.minionDisplayStats)
+	end
 
 	-- Controls: Side bar
 	self.anchorSideBar = new("Control", nil, {4, 60, 0, 0})
@@ -1764,11 +1768,11 @@ function buildMode:OpenSpectreLibrary(library)
 			UpdateMinionDisplay(self.lastSelectedMinion)
 		end
 	end)
-	controls.lifeLabel = new("LabelControl", {"TOP", controls.source, "TOP"}, {170, -9, 0, 16}, colorCodes.LIFE.."LIFE")
+	controls.lifeLabel = new("LabelControl", {"TOP", controls.source, "TOP"}, {170, -9, 0, 16}, colorCodes.LIFE..Translate:T("LIFE"))
 	controls.lifeLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "LIFE")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("LIFE"))
 		SetDrawColor(colorCodes.LIFE)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1776,16 +1780,16 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.LIFE)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", "LIFE")
+		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("LIFE"))
 		if self.lifeValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.lifeValue)
 		end
 	end
-	controls.energyshieldLabel = new("LabelControl", {"TOP",controls.source,"TOP"}, {293, -9, 0, 16}, colorCodes.ES.."ENERGY SHIELD")
+	controls.energyshieldLabel = new("LabelControl", {"TOP",controls.source,"TOP"}, {293, -9, 0, 16}, colorCodes.ES..Translate:T("ENERGY SHIELD"))
 	controls.energyshieldLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "ENERGY SHIELD")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("ENERGY SHIELD"))
 		SetDrawColor(colorCodes.ES)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1793,16 +1797,16 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.ES)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", "ENERGY SHIELD")
+		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("ENERGY SHIELD"))
 		if self.energyShieldValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.energyShieldValue)
 		end
 	end
-	controls.armourLabel = new("LabelControl", {"TOP",controls.lifeLabel,"TOP"}, {0, 54, 0, 16}, colorCodes.ARMOUR.."ARMOUR")
+	controls.armourLabel = new("LabelControl", {"TOP",controls.lifeLabel,"TOP"}, {0, 54, 0, 16}, colorCodes.ARMOUR..Translate:T("ARMOUR"))
 	controls.armourLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "ARMOUR")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("ARMOUR"))
 		SetDrawColor(colorCodes.NORMAL)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1810,16 +1814,16 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.NORMAL)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", "ARMOUR")
+		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("ARMOUR"))
 		if self.armourValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.armourValue)
 		end
 	end
-	controls.evasionLabel = new("LabelControl", {"TOP",controls.energyshieldLabel,"TOP"}, {1, 54, 0, 16}, colorCodes.EVASION.."EVASION")
+	controls.evasionLabel = new("LabelControl", {"TOP",controls.energyshieldLabel,"TOP"}, {1, 54, 0, 16}, colorCodes.EVASION..Translate:T("EVASION"))
 	controls.evasionLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "EVASION")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("EVASION"))
 		SetDrawColor(colorCodes.EVASION)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1827,16 +1831,16 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.EVASION)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", "EVASION")
+		DrawString(xPos + (labelWidth / 2), yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("EVASION"))
 		if self.evasionValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.evasionValue)
 		end
 	end
-	controls.blockLabel = new("LabelControl", {"TOP",controls.armourLabel,"TOP"}, {1, 54, 0, 16}, colorCodes.NORMAL.."BLOCK")
+	controls.blockLabel = new("LabelControl", {"TOP",controls.armourLabel,"TOP"}, {1, 54, 0, 16}, colorCodes.NORMAL..Translate:T("BLOCK"))
 	controls.blockLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "BLOCK")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("BLOCK"))
 		SetDrawColor(colorCodes.NORMAL)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1844,16 +1848,16 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.NORMAL)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + labelWidth / 2, yPos, "CENTER_X", 16, "VAR BOLD", "BLOCK")
+		DrawString(xPos + labelWidth / 2, yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("BLOCK"))
 		if self.blockValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.blockValue)
 		end
 	end
-	controls.resistsLabel = new("LabelControl", {"TOP",controls.evasionLabel,"TOP"}, {1, 54, 0, 16}, "RESISTS")
+	controls.resistsLabel = new("LabelControl", {"TOP",controls.evasionLabel,"TOP"}, {1, 54, 0, 16}, Translate:T("RESISTS"))
 	controls.resistsLabel.Draw = function(self, view)
 		local xPos, yPos = self:GetPos()
 		local boxWidth, boxHeight = 120, 50
-		local labelWidth = DrawStringWidth(16, "VAR BOLD", "RESISTS")
+		local labelWidth = DrawStringWidth(16, "VAR BOLD", Translate:T("RESISTS"))
 		SetDrawColor(colorCodes.DEFENCE)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos - 3, boxWidth, boxHeight)
 		SetDrawColor(0, 0, 0, 1)
@@ -1861,7 +1865,7 @@ function buildMode:OpenSpectreLibrary(library)
 		SetDrawColor(colorCodes.DEFENCE)
 		DrawImage(nil, xPos + (labelWidth / 2) - (boxWidth / 2), yPos + 16, boxWidth, 2)
 		SetDrawColor(1, 1, 1)
-		DrawString(xPos + labelWidth / 2, yPos, "CENTER_X", 16, "VAR BOLD", "RESISTS")
+		DrawString(xPos + labelWidth / 2, yPos, "CENTER_X", 16, "VAR BOLD", Translate:T("RESISTS"))
 		if self.resistsValue then
 			DrawString(xPos + (labelWidth / 2), yPos + 24, "CENTER_X", 16, "VAR", self.resistsValue)
 		end
