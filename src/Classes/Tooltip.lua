@@ -117,6 +117,7 @@ function TooltipClass:AddLine(size, text, font, background)
 			fontToUse = "VAR"
 		end
 		for line in s_gmatch(text .. "\n", "([^\n]*)\n") do
+			if Translate and Translate.enabled then line = Translate:T(line) end
 			if line:match("^.*(Equipping)") == "Equipping" or line:match("^.*(Removing)") == "Removing" then
 				t_insert(self.blocks, { height = size + 2})
 			else

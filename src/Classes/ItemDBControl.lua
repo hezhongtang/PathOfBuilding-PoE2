@@ -315,7 +315,11 @@ end
 
 function ItemDBClass:GetRowValue(column, index, item)
 	if column == 1 then
-		return colorCodes[item.rarity] .. item.name
+		local displayName = item.name
+		if Translate and Translate.enabled and (item.rarity == "UNIQUE" or item.rarity == "RELIC") then
+			displayName = Translate:T(item.name)
+		end
+		return colorCodes[item.rarity] .. displayName
 	end
 end
 

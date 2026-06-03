@@ -125,7 +125,11 @@ function ItemListClass:GetRowValue(column, index, itemId)
 		else
 			used = "  ^9(Used in '" .. used .. "')"
 		end
-		return colorCodes[item.rarity] .. item.name .. used
+		local displayName = item.name
+		if Translate and Translate.enabled and (item.rarity == "UNIQUE" or item.rarity == "RELIC") then
+			displayName = Translate:T(item.name)
+		end
+		return colorCodes[item.rarity] .. displayName .. used
 	end
 end
 

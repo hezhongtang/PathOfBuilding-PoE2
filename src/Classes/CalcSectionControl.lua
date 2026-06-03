@@ -236,16 +236,17 @@ function CalcSectionClass:Draw(viewPort, noTooltip)
 		DrawImage(nil, x + 2, lineY, width - 4, 2)
 		SetDrawColor(0.10, 0.10, 0.10)
 		-- Draw label
+		local displayLabel = Translate:Label(subSec.label, subSec.cnLabel)
 		if not self.enabled then
-			DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", "^8"..subSec.label)
+			DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", "^8"..displayLabel)
 		else
 			local textColor = "^7"
 			if self.calcsTab:SearchMatch(subSec.label) then
 				textColor = colorCodes.HIGHLIGHT
 			end
-			DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", textColor..subSec.label..":")
+			DrawString(x + 3, lineY + 3, "LEFT", 16, "VAR BOLD", textColor..displayLabel..":")
 			if subSec.data.extra then
-				local x = x + 3 + DrawStringWidth(16, "VAR BOLD", subSec.label) + 10
+				local x = x + 3 + DrawStringWidth(16, "VAR BOLD", displayLabel) + 10
 				DrawString(x, lineY + 3, "LEFT", 16, "VAR", "^7"..formatCalcStr(subSec.data.extra, actor))
 			end
 		end

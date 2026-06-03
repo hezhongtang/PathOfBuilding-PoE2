@@ -18,6 +18,7 @@ LoadModule("GameVersions")
 LoadModule("Modules/Common")
 LoadModule("Modules/CalcFormat")
 LoadModule("Modules/Data")
+Translate = LoadModule("Modules/Translate")
 LoadModule("Modules/ModTools")
 LoadModule("Modules/ItemTools")
 LoadModule("Modules/CalcTools")
@@ -51,6 +52,7 @@ main = new("ControlHost")
 
 function main:Init()
 	self:DetectUnicodeSupport()
+	Translate:Init()
 	self.modes = { }
 	self.modes["LIST"] = LoadModule("Modules/BuildList")
 	self.modes["BUILD"] = LoadModule("Modules/Build")
@@ -320,6 +322,7 @@ function main:LoadTree(treeVersion)
 		data.setJewelRadiiGlobally(treeVersion)
 		--ConPrintf("[main:LoadTree] - Lazy Loading Tree " .. treeVersion)
 		self.tree[treeVersion] = new("PassiveTree", treeVersion)
+		if Translate then Translate:InjectTreeNodes(self.tree[treeVersion]) end
 		return self.tree[treeVersion]
 	end
 	return nil
@@ -489,6 +492,10 @@ function main:OnFrame()
 end
 
 function main:OnKeyDown(key, doubleClick)
+	if key == "l" and IsKeyDown("CTRL") and Translate then
+		Translate:Toggle()
+		return
+	end
 	t_insert(self.inputEvents, { type = "KeyDown", key = key, doubleClick = doubleClick })
 end
 
